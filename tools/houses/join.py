@@ -16,6 +16,8 @@ def geometries(path):
         if polygon is None or polygon.is_empty:
             continue
         if code:
+            if code in {'UA-43','UA-40'}:
+                regions.append((polygon, name, '91' if code=='UA-43' else '92'))
             if code.startswith('RU-'):
                 regions.append((polygon, name, code[3:]))
         else:
@@ -46,7 +48,7 @@ def rows(prefix, fallback_region):
             points = geo.points(np.array([(r[1], r[0]) for r in block], dtype=float) / 1e7)
             city, region = containers(by_city, points), containers(by_region, points)
             for item, i, j in zip(block, city, region):
-                y, x, tagged, street, number, postcode = item
+                y, x, tagged, street, number, postcode = item[:6]
                 name = cities[i][1] if i >= 0 else tagged
                 if j >= 0:
                     _, zone, code = regions[j]

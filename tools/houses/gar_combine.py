@@ -10,7 +10,7 @@ def collect(folder,ids=False):
         with tempfile.TemporaryDirectory() as tmp:
             git('clone','-q','--single-branch','--branch','gar-part-'+str(i),'--depth=1',repo,tmp)
             for code in codes:
-                for ext in ('.cities','.json','.dhr')+(('.ids',) if ids else ()):
+                for ext in ('.cities','.json','.dhr')+(('.ids','.history') if ids else ()):
                     file=Path(tmp)/(code+ext)
                     if file.is_symlink() or file.stat().st_size>16*1024*1024:raise ValueError(code)
                     shutil.copyfile(file,folder/file.name)

@@ -4,7 +4,20 @@ from gar_stage import git,repo,push
 from joined import validate
 import shutil,tempfile
 origin='https://github.com/varyagnord/delivery-hub-geodata.git'
+def mirror_sources():
+    ref='refs/heads/evidence'
+    head=git('ls-remote','--heads',origin,ref)
+    if not head:raise ValueError('Missing source metadata')
+    if git('ls-remote','--heads',repo,ref)==head:return
+    with tempfile.TemporaryDirectory() as tmp:
+        stage=Path(tmp)/'sources'
+        git('clone','-q','--single-branch','--branch','evidence',origin,str(stage))
+        if git('rev-parse','HEAD',cwd=stage)!=head.split()[0]:raise ValueError('Source changed')
+        push(stage,'evidence')
+    if git('ls-remote','--heads',repo,ref)!=head:raise ValueError('Evidence mismatch')
+
 def mirror():
+    mirror_sources()
     head=git('ls-remote','--heads',origin,'refs/heads/joined')
     if not head:raise ValueError('Waiting for signed catalogue')
     current=git('ls-remote','--heads',repo,'refs/heads/joined')

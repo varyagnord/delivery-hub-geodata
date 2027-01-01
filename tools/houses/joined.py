@@ -180,7 +180,7 @@ def build_region(args):
     print(code,dict(stats),flush=True)
     return stats
 
-def assemble(folder,atlas,target,meta,parallel=3):
+def assemble(folder,atlas,target,meta,parallel=3,supp=None):
     target.mkdir(exist_ok=True,parents=True)
     with tempfile.TemporaryDirectory() as d:
         work=Path(d)
@@ -188,6 +188,13 @@ def assemble(folder,atlas,target,meta,parallel=3):
         totals=collections.Counter()
         with concurrent.futures.ProcessPoolExecutor(parallel) as pool:
             for stats in pool.map(build_region,[(folder,work,target,c) for c in REGIONS]):totals+=stats
+        if supp:
+            import enrich
+            with (atlas/'ru.dha').open('rb') as f:header=json.loads(f.read(1024)[8:])
+            meta.update(osm=header['date'],linked=totals['1']+totals['2']+totals['N'],postal=totals['2'])
+            enrich.run(folder,work,target,supp,meta,parallel)
+            import controls
+            controls.audit(target,meta=meta)
     blocks=[bytearray() for _ in range(4096)]
     for code in REGIONS:
         p=target/(code+'.towns')
@@ -200,9 +207,11 @@ def assemble(folder,atlas,target,meta,parallel=3):
         p.unlink()
     pack(target/'cities.dhr',blocks)
     with (atlas/'ru.dha').open('rb') as f:osm=json.loads(f.read(1024)[8:])
+    meta.update(v='joined1',osm=osm['date'],atlas=hashlib.sha256((atlas/'ru.dha').read_bytes()).hexdigest(),
+                nearby=totals['N'],conflicts=totals['X'])
+    if not supp:meta.update(linked=totals['1']+totals['2']+totals['N'],postal=totals['2'])
     files={p.stem:[p.stat().st_size,hashlib.sha256(p.read_bytes()).hexdigest()] for p in sorted(target.glob('*.dhr'))}
-    meta.update(v='joined1',files=files,osm=osm['date'],atlas=hashlib.sha256((atlas/'ru.dha').read_bytes()).hexdigest(),
-                nearby=totals['N'],linked=totals['1']+totals['2']+totals['N'],postal=totals['2'],conflicts=totals['X'])
+    meta['files']=files
     if len(files)!=90 or sum(totals.values())!=meta['h'] or meta['linked']<3000000:raise ValueError('Coverage '+str(totals))
     print('Linked catalogue',meta['date'],meta['osm'],totals,'bytes',sum(s[0] for s in files.values()),flush=True)
     (target/'gar.json').write_text(json.dumps(meta,separators=(',',':')))
@@ -240,7 +249,10 @@ def build(target):
         combine(folder,data/'legacy')
         meta=json.loads((data/'legacy/gar.json').read_bytes())
         if meta['date']<"2026-12-25" or osm['date']<"2026-12-31":raise ValueError('Stale upstream')
-        assemble(folder,atlas,target,meta,3)
+        supp=data/'evidence'
+        subprocess.run(['git','clone','-q','--depth=1','--branch','evidence','--single-branch',
+            'https://github.com/varyagnord/delivery-hub-geodata.git',str(supp)],check=True)
+        assemble(folder,atlas,target,meta,3,supp)
         check=json.loads((target/'gar.json').read_bytes())
         if check['atlas']!=osm['files'][0]['sha256'] or check['osm']!=osm['date']:raise ValueError('Mixed OSM version')
 
@@ -252,5 +264,6 @@ if __name__=='__main__':
         m=validate(target)
         if len(sys.argv)>3:
             old=validate(Path(sys.argv[3]))
-            if any(old[k]>m[k] for k in ('date','osm')):raise ValueError('Snapshot regression')
+            import gate
+            gate.run(target,Path(sys.argv[3]),m,old)
     else:raise ValueError(cmd)

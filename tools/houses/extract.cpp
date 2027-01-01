@@ -4,6 +4,7 @@
 #include <osmium/area/multipolygon_manager.hpp>
 #include <osmium/geom/wkt.hpp>
 #include <cstdint>
+#include <cmath>
 #include <stdexcept>
 #include <osmium/io/pbf_input.hpp>
 #include <osmium/visitor.hpp>
@@ -58,12 +59,75 @@ public:
     }
 };
 
+// Relations can supply a street only for explicit house members without addr:street.
+struct Associations : osmium::handler::Handler {
+    std::unordered_map<int64_t,std::string> streets;
+    void relation(const osmium::Relation& r) {
+        if (!r.tags().has_tag("type","associatedStreet")) return;
+        auto name=value(r.tags(),"name");
+        if (name.empty()) return;
+        for (auto& m:r.members()) {
+            if (std::string(m.role())!="house" || (m.type()!=osmium::item_type::way && m.type()!=osmium::item_type::node)) continue;
+            const auto key=m.type()==osmium::item_type::node ? m.ref() : -m.ref();
+            auto entry=streets.emplace(key,name);
+            if (!entry.second && entry.first->second!=name) entry.first->second.clear();
+        }
+    }
+};
+
+// Even-odd scanlines respect courtyards, disconnected wings and concave walls.
+// Test on the *stored* 1e-5 degree grid. Never move a point outside by rounding.
+struct Interior {
+    std::vector<std::pair<osmium::Location,osmium::Location>> edges;
+    template<class Ring> void add(const Ring& ring) {
+        osmium::Location prev;
+        for (const auto& v:ring) {
+            if (prev.valid()) edges.emplace_back(prev,v.location());
+            prev=v.location();
+        }
+    }
+    osmium::Location point(osmium::Location center, const osmium::Box& box) const {
+        const auto cx=std::lround(center.x()/100.)*100, cy=std::lround(center.y()/100.)*100;
+        auto low=box.bottom_left().y(),high=box.top_right().y();
+        std::vector<double> xs;
+        for (int step=0; step<=16; ++step) {
+            const int y=step ? std::lround((low+(high-low)*(step-.5)/16.)/100.)*100 : cy;
+            xs.clear();
+            bool boundary=false;
+            for (const auto& [a,b]:edges) {
+                if (a.y()==y || b.y()==y) {boundary=true;break;}
+                if ((a.y()>y)!=(b.y()>y))
+                    xs.push_back(a.x()+double(y-a.y())*(b.x()-a.x())/(b.y()-a.y()));
+            }
+            if (boundary || xs.size()%2) continue;
+            std::sort(xs.begin(),xs.end());
+            double widest=0;
+            osmium::Location result;
+            for (size_t i=1;i<xs.size();i+=2) {
+                if (!step && xs[i-1]<cx && cx<xs[i]) return center;
+                const auto x=std::lround((xs[i-1]+xs[i])/200.)*100;
+                if (xs[i]-xs[i-1]>widest && xs[i-1]<x && x<xs[i]) {
+                    widest=xs[i]-xs[i-1];
+                    result=osmium::Location{int32_t(x),int32_t(y)};
+                }
+            }
+            if (result.valid()) return result;
+        }
+        return osmium::Location{};
+    }
+};
+
 class Extract : public osmium::handler::Handler {
-    std::ofstream houses, polygons;
+    std::ofstream houses, polygons, roads;
+    Associations& assoc;
+    bool details;
+    int64_t object=0;
+    std::string source;
+    osmium::Location previous;
     osmium::geom::WKTFactory<> wkt;
     struct AddressNode {
         osmium::Location pos;
-        std::string city, postcode;
+        std::string city, postcode, evidence;
     };
     // OSM can describe a building, its entrances and several shops at the same address.
     // Nodes arrive before ways in the sorted PBF. Keep standalone house nodes as a fallback.
@@ -72,11 +136,14 @@ class Extract : public osmium::handler::Handler {
         auto number = value(tags,"addr:housenumber");
         if (number.empty() || !pos.valid()) return;
         auto street = value(tags,"addr:street");
-        if (street.empty()) street = value(tags,"addr:place");
+        std::string kind="s";
+        if (street.empty()) {street = value(tags,"addr:place");kind="p";}
+        if (street.empty() && assoc.streets.count(object)) {street=assoc.streets.at(object);kind="r";}
+        auto evidence=details ? "\t"+kind+"\t"+source+"\t"+(previous.valid()?std::to_string(previous.y()):"")+"\t"+(previous.valid()?std::to_string(previous.x()):"") : "";
         if (street.empty()) return;
         auto key = street + "\t" + number;
         if (!bounds) {
-            nodes[key].push_back({pos,value(tags,"addr:city"),value(tags,"addr:postcode")});
+            nodes[key].push_back({pos,value(tags,"addr:city"),value(tags,"addr:postcode"),evidence});
             return;
         }
         if (tags.has_key("building") && !tags.has_tag("building","no")) {
@@ -90,10 +157,11 @@ class Extract : public osmium::handler::Handler {
             }
         }
         houses << pos.y() << '\t' << pos.x() << '\t' << value(tags,"addr:city") << '\t'
-               << street << '\t' << number << '\t' << value(tags,"addr:postcode") << '\n';
+               << street << '\t' << number << '\t' << value(tags,"addr:postcode") << evidence << '\n';
     }
 public:
-    explicit Extract(const std::string& base) : houses(base+".tsv"), polygons(base+".areas") {
+    Extract(const std::string& base, Associations& a, bool extra) : houses(base+".tsv"), polygons(base+".areas"), assoc(a), details(extra) {
+        if (details) {roads.exceptions(std::ios::badbit|std::ios::failbit);roads.open(base+".roads");}
         houses.exceptions(std::ios::badbit|std::ios::failbit);
         polygons.exceptions(std::ios::badbit|std::ios::failbit);
     }
@@ -101,16 +169,33 @@ public:
     void finish() {
         for (const auto& group:nodes) for (const auto& node:group.second)
             houses << node.pos.y() << '\t' << node.pos.x() << '\t' << node.city << '\t'
-                   << group.first << '\t' << node.postcode << '\n';
+                   << group.first << '\t' << node.postcode << node.evidence << '\n';
         houses.close();
         polygons.close();
     }
 
     void node(const osmium::Node& node) {
-        if (node.tags().has_key("addr:housenumber")) address(node.tags(),node.location());
+        if (node.tags().has_key("addr:housenumber")) {
+            object=node.id(); source="n"+std::to_string(object); previous=osmium::Location{};
+            address(node.tags(),node.location());
+        }
     }
 
     void way(const osmium::Way& way) {
+        const auto& t=way.tags();
+        if (details && t.has_key("highway") && way.nodes().size()>=2) {
+            auto ru=value(t,"name:ru"),name=value(t,"name"),uk=value(t,"name:uk"),old=value(t,"old_name");
+            if (ru.empty()) ru=name;
+            if (!ru.empty() && (name!=ru || !uk.empty() || !old.empty())) {
+                bool full=true;
+                for (auto& v:way.nodes()) if (!v.location().valid()) full=false;
+                if (full) {
+                    roads<<name<<'\t'<<uk<<'\t'<<ru<<'\t'<<old<<'\t';
+                    for (auto& v:way.nodes()) roads<<v.location().x()<<" "<<v.location().y()<<",";
+                    roads<<'\n';
+                }
+            }
+        }
         if (!way.tags().has_key("addr:housenumber") || !way.is_closed() ||
             way.nodes().size() < 4 || way.tags().has_tag("building","no")) return;
         osmium::Box box;
@@ -118,22 +203,36 @@ public:
             if (!n.location().valid()) return;
             box.extend(n.location());
         }
-        envelope(way.tags(),box);
+        object=-way.id();source="w"+std::to_string(way.id());
+        Interior surface;
+        surface.add(way.nodes());
+        envelope(way.tags(),box,surface);
     }
-    void envelope(const osmium::TagList& tags, const osmium::Box& box) {
+    void envelope(const osmium::TagList& tags, const osmium::Box& box, const Interior& surface) {
         if (!box.valid()) return;
         // Exclude long ranges, huge sites and clipped polygons.
         if (box.top_right().lat()-box.bottom_left().lat() < .01 &&
             box.top_right().lon()-box.bottom_left().lon() < .03) {
             const auto lo=box.bottom_left(), hi=box.top_right();
-            address(tags,osmium::Location{(lo.lon()+hi.lon())*.5,(lo.lat()+hi.lat())*.5},&box);
+            osmium::Location center{(lo.lon()+hi.lon())*.5,(lo.lat()+hi.lat())*.5};
+            auto pos=surface.point(center,box);
+            previous=pos==center ? osmium::Location{} : center;
+            address(tags,pos,&box);
         }
     }
 
     void area(const osmium::Area& area) {
         const auto& tags=area.tags();
         if (tags.has_key("addr:housenumber") && !area.from_way() && !tags.has_tag("building","no"))
-            envelope(tags,area.envelope());
+        {
+            object=0; source="r"+std::to_string(area.orig_id());
+            Interior surface;
+            for (auto& outer:area.outer_rings()) {
+                surface.add(outer);
+                for (auto& inner:area.inner_rings(outer)) surface.add(inner);
+            }
+            envelope(tags,area.envelope(),surface);
+        }
         if (!tags.has_key("place") && !tags.has_tag("admin_level","4")) return;
         auto name=value(tags,"name:ru");
         if (name.empty()) name=value(tags,"name");
@@ -149,7 +248,7 @@ public:
 }
 
 int main(int argc, char* argv[]) {
-    if (argc!=3) {
+    if (argc!=3 && argc!=4) {
         std::cerr << "usage: extract russia.osm.pbf out-prefix\n";
         return 2;
     }
@@ -164,7 +263,11 @@ int main(int argc, char* argv[]) {
         osmium::area::MultipolygonManager<osmium::area::Assembler> manager{config,wanted};
         osmium::relations::read_relations(input,manager);
         Coordinates coordinates;
-        Extract output{argv[2]};
+        Associations assoc;
+        osmium::io::Reader relations{input,osmium::osm_entity_bits::relation};
+        osmium::apply(relations,assoc);
+        relations.close();
+        Extract output{argv[2],assoc,argc==4};
         osmium::io::Reader reader{input};
         osmium::apply(reader,coordinates,output,manager.handler([&output](osmium::memory::Buffer&& block) {
             osmium::apply(block,output);

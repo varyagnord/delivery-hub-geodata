@@ -12,7 +12,7 @@ jobs:
   publish:
     if: github.server_url == 'https://github.com' && github.ref_name == 'main' && github.repository == 'varyagnord/delivery-hub-geodata'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 55
     permissions:
       contents: write
     steps:
@@ -24,7 +24,7 @@ jobs:
         run: |
           set -euo pipefail
           php --version
-          fp=$( (git ls-remote --heads https://gitverse.ru/varyagnord/delivery-hub-geodata.git 'refs/heads/gar-part-*' | sort; curl -fsSL --retry 2 https://github.com/varyagnord/delivery-hub-geodata/releases/latest/download/atlas.txt; sha256sum tools/houses/{joined.py,join_keys.php} src/core/{RussianAddress,Origin}.php) | sha256sum | cut -d ' ' -f1)
+          fp=$( (git ls-remote --heads https://gitverse.ru/varyagnord/delivery-hub-geodata.git 'refs/heads/gar-part-*' | sort; curl -fsSL --retry 2 https://github.com/varyagnord/delivery-hub-geodata/releases/latest/download/atlas.txt; git ls-remote --heads https://github.com/varyagnord/delivery-hub-geodata.git refs/heads/evidence; sha256sum tools/houses/{joined.py,enrich.py,gate.py,providers.py,controls.py,join_keys.php} src/core/{RussianAddress,Origin}.php) | sha256sum | cut -d ' ' -f1)
           echo "$fp" > "$RUNNER_TEMP/inputs"
           old=$(curl -fsS https://raw.githubusercontent.com/varyagnord/delivery-hub-geodata/joined/inputs || true)
           if [[ "$old" != "$fp" ]]; then echo "changed=yes" >> "$GITHUB_OUTPUT"; fi
@@ -61,7 +61,7 @@ jobs:
           cp "$RUNNER_TEMP/joined/"* "$RUNNER_TEMP/inputs" "$current/"
           cp tools/houses/joined.NOTICE.txt "$current/NOTICE.txt"
           cd "$current"
-          git add -- '*.dhr' gar.txt inputs NOTICE.txt
+          git add -- '*.dhr' '*.proof.gz' gar.txt inputs NOTICE.txt
           if git diff --cached --quiet; then exit 0; fi
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Publish verified GAR and OpenStreetMap addresses'
           git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:refs/heads/joined
