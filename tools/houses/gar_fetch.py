@@ -76,7 +76,7 @@ def inflate(path,stream):
     if not decoder.eof or decoder.unused_data or str(crc)!=path.with_suffix('.crc').read_text():
         raise ValueError('GAR CRC mismatch '+str(path))
 
-def fetch(root,codes,workers):
+def fetch(root,codes,workers,kinds=KINDS):
     url=latest()
     snap=url.split('/')[-2].replace('.','-')
     root.mkdir(exist_ok=True,parents=True)
@@ -87,7 +87,7 @@ def fetch(root,codes,workers):
     with zipfile.ZipFile(index) as archive:
         files=[]
         for code in codes:
-            for kind in KINDS:
+            for kind in kinds:
                 i,=[m for m in archive.infolist() if re.fullmatch(code+'/AS_'+kind+r'_\d{8}_[\w-]+\.XML',m.filename)]
                 files.append((code,kind,i))
     with concurrent.futures.ThreadPoolExecutor(workers) as pool:

@@ -1,7 +1,8 @@
 """GitVerse runner. A failed shard never changes the signed catalogue."""
 import os,shutil,subprocess,sys,json
 from pathlib import Path
-from gar_fetch import latest,fetch
+from gar_fetch import latest,fetch,inflate
+import history
 from gar_pack import build
 from gar_shards import GROUPS
 repo='https://gitverse.ru/varyagnord/delivery-hub-geodata.git'
@@ -26,13 +27,24 @@ def stage(i,work,step):
             git('checkout','-q','-B',branch,'FETCH_HEAD',cwd=dest)
         date=latest().split('/')[-2].replace('.','-')
         if all((dest/(c+'.ids')).is_file() and (dest/(c+'.json')).exists() and json.loads((dest/(c+'.json')).read_bytes())['date']==date for c in codes):
-            print('Current',date);return
+            if all((dest/(c+'.history')).is_file() for c in codes):
+                print('Current',date);return
+            fetch(raw,codes,3,['ADDR_OBJ'])
+            if (raw/'gar-date').read_text()!=date:raise ValueError('Snapshot changed')
+            for c in codes:
+                xml=raw/(c+'.xml')
+                with xml.open('wb') as f:inflate(raw/(c+'-ADDR_OBJ.deflate'),f)
+                history.extract(xml,dest/(c+'.history'))
+            git('add','--','*.history',cwd=dest)
+            git('-c','user.name=Delivery Hub','-c','user.email=delivery-hub@users.noreply.gitverse.ru','commit','-m','ГАР · история '+date,cwd=dest)
+            (work/'ready').touch()
+            return
         fetch(raw,codes,4)
         build(raw,out,codes)
         for c in codes:
-            for ext in ('.dhr','.cities','.json','.ids'):
+            for ext in ('.dhr','.cities','.json','.ids','.history'):
                 shutil.copyfile(out/(c+ext),dest/(c+ext))
-        git('add','--','*.dhr','*.cities','*.json','*.ids',cwd=dest)
+        git('add','--','*.dhr','*.cities','*.json','*.ids','*.history',cwd=dest)
         git('-c','user.name=Delivery Hub','-c','user.email=delivery-hub@users.noreply.gitverse.ru','commit','-m','ГАР '+date,cwd=dest)
         (work/'ready').touch()
     elif step=='publish' and (work/'ready').exists():

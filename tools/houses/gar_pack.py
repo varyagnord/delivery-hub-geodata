@@ -5,13 +5,14 @@ import concurrent.futures, json, os, re, struct, subprocess, sys, zlib
 from html import unescape
 from gar_fetch import KINDS,REGIONS,fetch,inflate
 from gar_regions import display
+import history
 import xml.etree.ElementTree as ET
 
 def pack(raw,out,code):
     snap=(raw/'gar-date').read_text()
     dest=out/(code+'.dhr')
     meta=out/(code+'.json')
-    if dest.exists() and (out/(code+'.ids')).is_file() and meta.exists() and json.loads(meta.read_bytes())['date']==snap:return
+    if dest.exists() and (out/(code+'.history')).exists() and (out/(code+'.ids')).is_file() and meta.exists() and json.loads(meta.read_bytes())['date']==snap:return
     xml=out/(code+'.xml')
     tmp=out/(code+'.tsv')
     with xml.open('wb') as f:inflate(raw/(code+'-ADDR_OBJ.deflate'),f)
@@ -20,6 +21,7 @@ def pack(raw,out,code):
         if v.get('LEVEL')=='1' and v.get('ISACTIVE')=='1' and v.get('ISACTUAL')=='1':
             titles.add(display(code,v.get('NAME'),v.get('TYPENAME')))
         v.clear()
+    history.extract(xml,out/(code+'.history'))
     xml.unlink()
     title,=titles
     with tmp.open('wb') as result,subprocess.Popen([str(out.resolve()/'join'),snap],stdin=subprocess.PIPE,stdout=result) as p:
