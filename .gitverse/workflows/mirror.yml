@@ -1,0 +1,29 @@
+name: Mirror signed catalogue
+on:
+  schedule:
+    - cron: '27 6 * * *'
+  workflow_dispatch:
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    if: ${{ gitverse.ref_name == 'main' }}
+    steps:
+      - name: Fetch approved main branch
+        run: |
+          set -eu
+          git clone -q --depth 1 --branch main --single-branch https://gitverse.ru/varyagnord/delivery-hub-geodata.git source
+          cd source
+          python3 -c 'import requests,sys; print(sys.version.split()[0])'
+          openssl version
+      - name: Verify the signed source and publish only new snapshots
+        env:
+          DH_MIRROR_TOKEN: ${{ secrets.DH_MIRROR_TOKEN }}
+          TRIGGER: ${{ gitverse.event_name }}
+        run: |
+          set -eu
+          cd source
+          if [ "$TRIGGER" = workflow_dispatch ]; then
+            python3 tools/houses/gitverse_sync.py --rehearse
+          else
+            python3 tools/houses/gitverse_sync.py --rotate
+          fi

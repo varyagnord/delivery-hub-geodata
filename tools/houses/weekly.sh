@@ -14,7 +14,7 @@ else
     pbf=$work/russia.osm.pbf
     fetch=(curl -q --proto '=https' --proto-redir '=https' --fail --location --retry 2 --retry-connrefused --connect-timeout 20 --silent --show-error)
     checksum=$("${fetch[@]}" --max-time 45 --retry-max-time 150 "$url.md5" | awk 'NR==1 {print $1}')
-    # On a slow hosted runner, release the job early for the scheduled local fallback.
+    # On a slow hosted runner, leave time for a later cloud retry.
     speed=32768
     if [[ "${GITHUB_ACTIONS:-}" == true ]]; then speed=1050000; fi
     "${fetch[@]}" --max-time 3600 --retry-max-time 100 --speed-time 120 --speed-limit "$speed" \
