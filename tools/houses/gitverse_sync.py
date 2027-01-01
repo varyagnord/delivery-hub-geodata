@@ -29,7 +29,33 @@ def gv(path='',method='GET',missing=False,**options):
     ensure(r.status_code in (200,201),'GitVerse '+path+' HTTP '+str(r.status_code))
     return r.json()
 
+def archive_parts(url,limit):
+    # The release is immutable. A connection reset loses at most one range.
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    step=4*1024*1024
+    def part(start,total=None):
+        end=min(total or limit,start+step)-1
+        for attempt in range(4):
+            try:
+                with requests.get(url,headers={'Range':f'bytes={start}-{end}','Accept-Encoding':'identity'},
+                                  stream=True,timeout=(12,45)) as response:
+                    match=re.fullmatch(fr'bytes {start}-{end}/(\d+)',response.headers.get('Content-Range',''))
+                    ensure(response.status_code==206 and match and 0<int(match[1])<=limit and
+                           (not total or int(match[1])==total),'Bad ZIP range')
+                    payload=response.raw.read(end-start+2)
+                    ensure(len(payload)==end-start+1,'Incomplete range')
+                    return payload,int(match[1])
+            except Exception:
+                if attempt==3:raise
+                time.sleep(2**attempt)
+    first,total=part(0)
+    with ThreadPoolExecutor(4) as pool:
+        return first+b''.join(pool.map(lambda n:part(n,total)[0],range(step,total,step)))
+
 def get(url,limit):
+    if url.startswith(GH) and url.endswith('/dh_geo.ocmod.zip'):
+        return archive_parts(url,limit)
     with requests.get(url,timeout=(15,100),stream=True) as response:
         response.raise_for_status()
         result=bytearray()
