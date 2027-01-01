@@ -25,3 +25,15 @@ jobs:
             -w 'HTTP %{response_code}, %{size_download} bytes, %{speed_download} bytes/s\n' \
             -o "$RUNNER_TEMP/sample" https://download.geofabrik.de/russia-latest.osm.pbf
           test "$(stat -c %s "$RUNNER_TEMP/sample")" -eq 8388608
+  registry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Verify the public GAR snapshot and byte-range service
+        run: |
+          set -euo pipefail
+          fetch=(curl -q --proto '=https' --fail --silent --show-error --connect-timeout 12 --retry 1 --max-time 40)
+          url=$("${fetch[@]}" https://fias.nalog.ru/WebServices/Public/GetLastDownloadFileInfo | jq -er .GarXMLFullURL)
+          [[ "$url" =~ ^https://fias-file\.nalog\.ru/downloads/[0-9]{4}\.[0-9]{2}\.[0-9]{2}/gar_xml\.zip$ ]]
+          "${fetch[@]}" --range 0-1048575 --max-filesize 1048576 -o "$RUNNER_TEMP/gar" -w 'GAR HTTP %{response_code}, %{speed_download} bytes/s\n' "$url"
+          test "$(stat -c %s "$RUNNER_TEMP/gar")" -eq 1048576
