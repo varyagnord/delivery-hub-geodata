@@ -2,7 +2,12 @@ Delivery Hub — объединённый адресный справочник 
 
 Адреса и идентификаторы объектов взяты из ГАР ФНС России.
 https://fias.nalog.ru/
-Координаты домов получены из OpenStreetMap по выгрузке Geofabrik.
+Координаты домов получены из OpenStreetMap по выгрузкам Geofabrik и OSM Lab.
+https://www.osmlab.ru/
+Границы для дополнительной проверки · geoBoundaries UKR ADM1 (OSM, Wambacher, 2017)
+https://www.geoboundaries.org/api/current/gbOpen/UKR/ADM1/
+Контуры зданий · © how-old-is-this.house, 2024, выпуск 18.11.2023
+https://kontikimaps.ru/how-old/cities250/datasets/
 https://download.geofabrik.de/russia.html
 © OpenStreetMap contributors
 https://www.openstreetmap.org/copyright
