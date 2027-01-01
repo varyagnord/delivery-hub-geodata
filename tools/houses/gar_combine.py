@@ -5,12 +5,12 @@ from gar_shards import GROUPS
 from gar_regions import REGIONS
 from gar_stage import git,repo
 PUB=Path('src/data/osm/atlas.pub')
-def collect(folder):
+def collect(folder,ids=False):
     for i,codes in enumerate(GROUPS):
         with tempfile.TemporaryDirectory() as tmp:
             git('clone','-q','--single-branch','--branch','gar-part-'+str(i),'--depth=1',repo,tmp)
             for code in codes:
-                for ext in ('.cities','.json','.dhr'):
+                for ext in ('.cities','.json','.dhr')+(('.ids',) if ids else ()):
                     file=Path(tmp)/(code+ext)
                     if file.is_symlink() or file.stat().st_size>16*1024*1024:raise ValueError(code)
                     shutil.copyfile(file,folder/file.name)

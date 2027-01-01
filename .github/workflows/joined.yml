@@ -1,0 +1,67 @@
+name: Join GAR houses with OpenStreetMap
+on:
+  schedule:
+    - cron: '17 7 * * 1,2,5,6'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: joined-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.server_url == 'https://github.com' && github.ref_name == 'main' && github.repository == 'varyagnord/delivery-hub-geodata'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check both upstream versions
+        id: versions
+        run: |
+          set -euo pipefail
+          php --version
+          fp=$( (git ls-remote --heads https://gitverse.ru/varyagnord/delivery-hub-geodata.git 'refs/heads/gar-part-*' | sort; curl -fsSL --retry 2 https://github.com/varyagnord/delivery-hub-geodata/releases/latest/download/atlas.txt; sha256sum tools/houses/{joined.py,join_keys.php} src/core/{RussianAddress,Origin}.php) | sha256sum | cut -d ' ' -f1)
+          echo "$fp" > "$RUNNER_TEMP/inputs"
+          old=$(curl -fsS https://raw.githubusercontent.com/varyagnord/delivery-hub-geodata/joined/inputs || true)
+          if [[ "$old" != "$fp" ]]; then echo "changed=yes" >> "$GITHUB_OUTPUT"; fi
+      - name: Verify source snapshots and link houses
+        if: steps.versions.outputs.changed == 'yes'
+        run: python3 tools/houses/joined.py build "$RUNNER_TEMP/joined"
+      - name: Sign validated manifest
+        if: steps.versions.outputs.changed == 'yes'
+        env:
+          KEY: ${{ secrets.ATLAS_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keyfile=$(mktemp)
+          trap 'rm -f "$keyfile"' EXIT
+          test -n "$KEY"
+          printf '%s\n' "$KEY" > "$keyfile"
+          unset KEY
+          python3 tools/houses/joined.py sign "$RUNNER_TEMP/joined" "$keyfile"
+      - name: Publish one signed snapshot
+        if: steps.versions.outputs.changed == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current="$RUNNER_TEMP/current"
+          git init -q -b joined "$current"
+          git -C "$current" remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          if [[ -n $(git -C "$current" ls-remote --heads origin refs/heads/joined) ]]; then
+            git -C "$current" fetch --depth 1 origin refs/heads/joined
+            git -C "$current" checkout -B joined FETCH_HEAD
+            python3 tools/houses/joined.py check "$RUNNER_TEMP/joined" "$current"
+          fi
+          cp "$RUNNER_TEMP/joined/"* "$RUNNER_TEMP/inputs" "$current/"
+          cp src/data/osm/NOTICE.txt "$current/"
+          cd "$current"
+          git add -- '*.dhr' gar.txt inputs NOTICE.txt
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Publish verified GAR and OpenStreetMap addresses'
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:refs/heads/joined
