@@ -1,20 +1,20 @@
-© OpenStreetMap contributors · https://www.openstreetmap.org/copyright
-The road geometry, labels, building addresses and pickup point extracts are available separately
-under the Open Database License (ODbL) v1.0.
+Delivery Hub — объединённый адресный справочник России
+
+Адреса и идентификаторы объектов взяты из ГАР ФНС России.
+https://fias.nalog.ru/
+Координаты домов получены из OpenStreetMap по выгрузке Geofabrik.
+https://download.geofabrik.de/russia.html
+© OpenStreetMap contributors
+https://www.openstreetmap.org/copyright
+
+Объединённая база распространяется на условиях Open Database License 1.0.
 https://opendatacommons.org/licenses/odbl/1-0/
-Source: https://overpass-api.de/api/interpreter · see the included .ql queries.
-Scope: Naryan-Mar and Iskateley, Russia. Additional house index for Yuzhno-Sakhalinsk, Russia. UTC snapshot dates are in the JSON files.
-local.dha contains a subset of addresses from OpenStreetMap in Naryan-Mar and Iskateley
-(Overpass, see houses.ql) and Yuzhno-Sakhalinsk (OSMLab, https://www.osmlab.ru/).
-ru.dha, when present, is derived from the Russian Federation extract via Geofabrik
-https://download.geofabrik.de/russia.html. Snapshot date and record count are in the file header.
-Address data is licensed separately under ODbL 1.0, including normalized and indexed forms.
-The pack consists of zlib-compressed tab-separated records. Its index contains 65537 big-endian
-uint32 offsets starting at byte 1024. The record fields are locality, street, street type,
-region, region code, house number, postcode, latitude and longitude (both in 1/100000 degree).
-Coordinates represent mapped building locations. Verify entrances and service availability separately.
-Shop settings, rates and confirmations are separate from this database.
-local.dhs, ru.dhs and signed static blocks are companion indexes under ODbL 1.0,
-derived from the respective extracts above. Each .dhs contains DHNAME1 followed by
-a newline, 4097 big-endian uint32 offsets, then zlib-compressed tab-separated records
-for locality and street names. The public verification key is not part of the OSM data.
+Код сборки, правила сопоставления и описание источников доступны в репозитории.
+https://github.com/varyagnord/delivery-hub-geodata
+
+Даты выгрузок, охват, размер и контрольные суммы файлов указаны в подписанном
+манифесте gar.txt. Для городов и регионов используются файлы .dhr формата
+DHREG02. В каждом файле 4096 блоков с независимым сжатием zlib. Для дома
+сохранён OBJECTID ГАР. Координаты хранятся в стотысячных долях градуса
+только при однозначном сопоставлении. Они обозначают объект на карте,
+могут отличаться от расположения входа и не гарантируют доступность доставки.
