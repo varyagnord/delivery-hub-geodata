@@ -27,16 +27,3 @@ jobs:
           else
             python3 tools/houses/gitverse_sync.py --rotate
           fi
-  gar:
-    runs-on: ubuntu-latest
-    if: ${{ gitverse.ref_name == 'main' }}
-    steps:
-      - name: Fetch approved main branch
-        run: git clone -q --depth 1 --branch main --single-branch https://gitverse.ru/varyagnord/delivery-hub-geodata.git source
-      - name: Verify and mirror the independent signed GAR branch
-        env:
-          DH_MIRROR_TOKEN: ${{ secrets.DH_MIRROR_TOKEN }}
-        run: |
-          set -eu
-          cd source
-          python3 tools/houses/gar_mirror.py
