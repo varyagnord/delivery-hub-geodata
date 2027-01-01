@@ -72,12 +72,17 @@ def build_region(args):
             (labels if row[0]==115 else numbers).add(row.rsplit(b'\t',1)[1])
     streets=keys(b's',sorted(labels));nums=keys(b'h',sorted(numbers))
     # A missing type, namesake, or ambiguous street cannot establish a unique GAR object.
-    roads={}
+    roads={};indexes={}
     for block in pages(path):
         for row in block:
             if row[0]!=115:continue
             _,place,road,label=row.split(b'\t')
             town=cities[place];name,kind=streets[label].split(b'\t')
+            # The direct lookup contains the full key, not just its hash. Keep the
+            # sorted house run with its street so lookup requires one regional page.
+            tag=town+b'\t'+name
+            bucket=int(hashlib.sha256(tag).hexdigest()[:3],16)
+            indexes[road]=(bucket,b'\t'.join([b'r',tag,kind,road,place,label,b'1' if frequency[town]!=1 else b'0']))
             if not town or not kind or not name or frequency[town]!=1:continue
             key=(town,name,kind)
             roads[key]=None if key in roads else road
@@ -97,34 +102,36 @@ def build_region(args):
     stream=struct.iter_unpack('>I',ids)
     stats=collections.Counter()
     def blocks():
-        for page in pages(path):
+        chunks=[bytearray() for _ in range(4096)]
+        for idx,page in enumerate(pages(path)):
             rows=[];seen=set();dupes=set()
             for row in page:
                 if row[0]==115:
-                    rows.append((row+b'\t'+streets[row.rsplit(b'\t',1)[1]],None));continue
+                    chunks[idx].extend(row+b'\t'+streets[row.rsplit(b'\t',1)[1]]+b'\n');continue
                 _,road,post,house=row.split(b'\t')
                 oid=next(stream)[0]
                 if not oid:raise ValueError('Missing OBJECTID')
                 number=nums[house];k=(road,number)
                 if number and k in seen:dupes.add(k)
                 seen.add(k)
-                rows.append((row+b'\t'+str(oid).encode(),(k,post)))
-            out=bytearray()
-            for row,h in rows:
-                if h:
-                    k,post=h
-                    if k in dupes:q=b'X'
-                    elif k not in osm:q=b'0'
+                rows.append((row+b'\t'+str(oid).encode(),k,post,house))
+            last=None
+            for row,k,post,house in rows:
+                if last!=k[0]:
+                    last=k[0];bucket,label=indexes[last]
+                    out=chunks[bucket];out.extend(label+b'\n')
+                if k in dupes:q=b'X'
+                elif k not in osm:q=b'0'
+                else:
+                    v=osm[k]
+                    if v is None or (v[0] and post!=b'0' and v[0]!=post):q=b'X'
                     else:
-                        v=osm[k]
-                        if v is None or (v[0] and post!=b'0' and v[0]!=post):q=b'X'
-                        else:
-                            q=b'2' if v[0] and post==v[0] else b'1'
-                            q+=b'\t'+v[1]+b'\t'+v[2]
-                    stats[q[:1].decode()]+=1
-                    row+=b'\t'+k[1]+b'\t'+q
-                out.extend(row+b'\n')
-            yield out
+                        q=b'2' if v[0] and post==v[0] else b'1'
+                        q+=b'\t'+v[1]+b'\t'+v[2]
+                stats[q[:1].decode()]+=1
+                normalized=b'' if k[1]==house else (k[1] or b'-')
+                out.extend(row+b'\t'+normalized+b'\t'+q+b'\n')
+        yield from chunks
     pack(target/(code+'.dhr'),blocks())
     if next(stream,None) is not None or sum(stats.values())!=meta['h']:raise ValueError('Invalid house count')
     print(code,dict(stats),flush=True)
