@@ -59,7 +59,7 @@ jobs:
             python3 tools/houses/joined.py check "$RUNNER_TEMP/joined" "$current"
           fi
           cp "$RUNNER_TEMP/joined/"* "$RUNNER_TEMP/inputs" "$current/"
-          cp src/data/osm/NOTICE.txt "$current/"
+          cp tools/houses/joined.NOTICE.txt "$current/NOTICE.txt"
           cd "$current"
           git add -- '*.dhr' gar.txt inputs NOTICE.txt
           if git diff --cached --quiet; then exit 0; fi
