@@ -25,14 +25,14 @@ def stage(i,work,step):
             git('fetch','-q','--depth=1',repo,'refs/heads/'+branch,cwd=dest)
             git('checkout','-q','-B',branch,'FETCH_HEAD',cwd=dest)
         date=latest().split('/')[-2].replace('.','-')
-        if all((dest/(c+'.json')).exists() and json.loads((dest/(c+'.json')).read_bytes())['date']==date for c in codes):
+        if all((dest/(c+'.ids')).is_file() and (dest/(c+'.json')).exists() and json.loads((dest/(c+'.json')).read_bytes())['date']==date for c in codes):
             print('Current',date);return
         fetch(raw,codes,4)
         build(raw,out,codes)
         for c in codes:
-            for ext in ('.dhr','.cities','.json'):
+            for ext in ('.dhr','.cities','.json','.ids'):
                 shutil.copyfile(out/(c+ext),dest/(c+ext))
-        git('add','--','*.dhr','*.cities','*.json',cwd=dest)
+        git('add','--','*.dhr','*.cities','*.json','*.ids',cwd=dest)
         git('-c','user.name=Delivery Hub','-c','user.email=delivery-hub@users.noreply.gitverse.ru','commit','-m','ГАР '+date,cwd=dest)
         (work/'ready').touch()
     elif step=='publish' and (work/'ready').exists():

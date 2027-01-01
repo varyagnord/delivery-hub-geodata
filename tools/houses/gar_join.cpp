@@ -9,6 +9,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+#include <tuple>
 using namespace std;
 using Id=unsigned long long;
 struct Name{int level;string label,type;Id parent=0,municipal=0;};
@@ -90,10 +91,10 @@ int main(int argc,char**argv){
   record(kind,row,argv[1]);
  }
  if(kind!=5||names.size()<10||houses.size()<100){cerr<<kind<<" "<<names.size()<<" "<<houses.size()<<endl;return 4;}
- map<Id,vector<pair<Id,string>>> bystreet;
+ map<Id,vector<tuple<Id,string,Id>>> bystreet;
  for(const auto &[id,h]:houses){
   if(!h.parent||!names.count(h.parent))continue;
-  bystreet[h.parent].emplace_back(h.zip>1?h.zip:0,h.number);
+  bystreet[h.parent].emplace_back(h.zip>1?h.zip:0,h.number,id);
  }
  vector<Id> sorted;
  for(const auto& [id,n]:names)sorted.push_back(id);
@@ -115,7 +116,7 @@ int main(int argc,char**argv){
   auto batch=bystreet.find(id);if(batch==bystreet.end())continue;
   auto &list=batch->second;
   sort(list.begin(),list.end());
-  for(const auto &[zip,number]:list)cout<<"h\t"<<id<<"\t"<<zip<<"\t"<<number<<"\n";
+  for(const auto &[zip,number,oid]:list)cout<<"h\t"<<id<<"\t"<<zip<<"\t"<<number<<"\t"<<oid<<"\n";
  }
  return cout.good()?0:5;
 }

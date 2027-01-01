@@ -11,7 +11,7 @@ def pack(raw,out,code):
     snap=(raw/'gar-date').read_text()
     dest=out/(code+'.dhr')
     meta=out/(code+'.json')
-    if dest.exists() and meta.exists() and json.loads(meta.read_bytes())['date']==snap:return
+    if dest.exists() and (out/(code+'.ids')).is_file() and meta.exists() and json.loads(meta.read_bytes())['date']==snap:return
     xml=out/(code+'.xml')
     tmp=out/(code+'.tsv')
     with xml.open('wb') as f:inflate(raw/(code+'-ADDR_OBJ.deflate'),f)
@@ -29,6 +29,7 @@ def pack(raw,out,code):
         p.stdin.close()
         if p.wait()!=0:raise ValueError('GAR join '+code)
     blocks=defaultdict(bytearray)
+    ids=defaultdict(bytearray)
     counts=dict(c=0,s=0,h=0)
     cities=out/(code+'.cities')
     with tmp.open('rb') as stream,cities.open('wb') as city:
@@ -41,6 +42,11 @@ def pack(raw,out,code):
                 city.write(line);counts['c']+=1
             elif kind in (b's',b'h'):
                 page=int(line.split(b'\t',2)[1])%4096
+                if kind==b'h':
+                    line,oid=line.rstrip(b'\n').rsplit(b'\t',1)
+                    if not oid.isdigit() or not 0<int(oid)<2**32:raise ValueError('House object ID')
+                    ids[page].extend(struct.pack('>I',int(oid)))
+                    line+=b'\n'
                 blocks[page].extend(line)
                 counts['h' if kind==b'h' else 's']+=1
             else:raise ValueError('Unexpected record')
@@ -59,6 +65,10 @@ def pack(raw,out,code):
         f.seek(0)
         f.write(b'DHREG01\n'+struct.pack('>4097I',*offsets))
     dest.with_suffix('.tmp').replace(dest)
+    # Parallel vector in canonical page order preserves the 0.30 binary layout.
+    with (out/(code+'.ids')).open('wb') as f:
+        for i in range(4096):f.write(ids.get(i,b''))
+        if f.tell()!=4*counts['h']:raise ValueError('House count')
     result=dict(date=snap,code=code,title=title,**counts)
     meta.write_text(json.dumps(result,ensure_ascii=False)+'\n')
     print(code,counts,dest.stat().st_size,flush=True)
