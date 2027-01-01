@@ -1,6 +1,6 @@
 """GAR × OpenStreetMap. Only unique, region-scoped, complete address keys can receive a coordinate."""
 from pathlib import Path
-import collections,concurrent.futures,hashlib,struct,subprocess,re,sys,tempfile,json,zlib
+import math,collections,concurrent.futures,hashlib,struct,subprocess,re,sys,tempfile,json,zlib
 from gar_regions import REGIONS
 from gar_combine import combine,collect
 from check_public import verify as osm_snapshot,ROOTS
@@ -55,6 +55,20 @@ def split_osm(folder,atlas,work):
         for f in streams.values():f.close()
     print('No region match',unknown,flush=True)
 
+def nearby(samples,town,pc,y,x):
+    # The source uses hundred-thousandths of a degree. Three unique reference
+    # positions must already exist in the baseline. Never chain new matches.
+    scale=math.cos(math.radians(y/100000))
+    found=set()
+    for cy in range(y//300-1,y//300+2):
+        for cx in range(x//3200-1,x//3200+2):
+            for point in samples.get((town,pc,cy,cx),()):
+                lat,lon=point
+                if point!=(y,x) and math.hypot(lat-y,(lon-x)*scale)*1.112 <= 300:
+                    found.add(point)
+                    if len(found)==3: return True
+    return False
+
 def build_region(args):
     folder,work,target,code=args
     meta=json.loads((folder/(code+'.json')).read_bytes())
@@ -72,11 +86,12 @@ def build_region(args):
             (labels if row[0]==115 else numbers).add(row.rsplit(b'\t',1)[1])
     streets=keys(b's',sorted(labels));nums=keys(b'h',sorted(numbers))
     # A missing type, namesake, or ambiguous street cannot establish a unique GAR object.
-    roads={};indexes={}
+    roads={};indexes={};places={}
     for block in pages(path):
         for row in block:
             if row[0]!=115:continue
             _,place,road,label=row.split(b'\t')
+            places[road]=place
             town=cities[place];name,kind=streets[label].split(b'\t')
             # The direct lookup contains the full key, not just its hash. Keep the
             # sorted house run with its street so lookup requires one regional page.
@@ -103,6 +118,8 @@ def build_region(args):
     stats=collections.Counter()
     def blocks():
         chunks=[bytearray() for _ in range(4096)]
+        samples=collections.defaultdict(list)
+        pending=collections.defaultdict(list)
         for idx,page in enumerate(pages(path)):
             rows=[];seen=set();dupes=set()
             for row in page:
@@ -124,14 +141,40 @@ def build_region(args):
                 elif k not in osm:q=b'0'
                 else:
                     v=osm[k]
-                    if v is None or (v[0] and post!=b'0' and v[0]!=post):q=b'X'
+                    if v is None:q=b'X'
+                    elif v[0] and post!=b'0' and v[0]!=post:
+                        # Keep it blocked until all independent baseline positions are known.
+                        q=b'?'
                     else:
+                        if post!=b'0':
+                            y,x=int(v[1]),int(v[2])
+                            samples[places[k[0]],post,y//300,x//3200].append((y,x))
                         q=b'2' if v[0] and post==v[0] else b'1'
                         q+=b'\t'+v[1]+b'\t'+v[2]
                 stats[q[:1].decode()]+=1
                 normalized=b'' if k[1]==house else (k[1] or b'-')
-                out.extend(row+b'\t'+normalized+b'\t'+q+b'\n')
-        yield from chunks
+                out.extend(row+b'\t'+normalized+b'\t')
+                if q==b'?':
+                    pending[bucket].append((len(out),places[k[0]],post,v[1],v[2]))
+                    q=b'X'
+                out.extend(q+b'\n')
+        # Preserve joined1 compatibility. Address-only matches never overwrite the GAR
+        # postcode. A newly admitted position must never corroborate another candidate.
+        stats['X']+=stats.pop('?',0)
+        for bucket,chunk in enumerate(chunks):
+            if bucket not in pending:
+                yield chunk
+                continue
+            start=0;result=bytearray()
+            for offset,place,pc,y,x in pending[bucket]:
+                if chunk[offset]!=88:raise ValueError('Bad house offset')
+                if nearby(samples,place,pc,int(y),int(x)):
+                    result.extend(chunk[start:offset])
+                    result.extend(b'1\t'+y+b'\t'+x)
+                    start=offset+1
+                    stats['N']+=1;stats['X']-=1
+            result.extend(chunk[start:])
+            yield result
     pack(target/(code+'.dhr'),blocks())
     if next(stream,None) is not None or sum(stats.values())!=meta['h']:raise ValueError('Invalid house count')
     print(code,dict(stats),flush=True)
@@ -159,7 +202,7 @@ def assemble(folder,atlas,target,meta,parallel=3):
     with (atlas/'ru.dha').open('rb') as f:osm=json.loads(f.read(1024)[8:])
     files={p.stem:[p.stat().st_size,hashlib.sha256(p.read_bytes()).hexdigest()] for p in sorted(target.glob('*.dhr'))}
     meta.update(v='joined1',files=files,osm=osm['date'],atlas=hashlib.sha256((atlas/'ru.dha').read_bytes()).hexdigest(),
-                linked=totals['1']+totals['2'],postal=totals['2'],conflicts=totals['X'])
+                nearby=totals['N'],linked=totals['1']+totals['2']+totals['N'],postal=totals['2'],conflicts=totals['X'])
     if len(files)!=90 or sum(totals.values())!=meta['h'] or meta['linked']<3000000:raise ValueError('Coverage '+str(totals))
     print('Linked catalogue',meta['date'],meta['osm'],totals,'bytes',sum(s[0] for s in files.values()),flush=True)
     (target/'gar.json').write_text(json.dumps(meta,separators=(',',':')))
