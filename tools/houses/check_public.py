@@ -1,5 +1,5 @@
 """Verify the public endpoints without repository credentials or a signing key."""
-import base64, hashlib, io, json, re, subprocess, tempfile, gzip
+import argparse, base64, hashlib, io, json, re, subprocess, tempfile, gzip
 from pathlib import Path
 from check import check
 
@@ -54,10 +54,19 @@ def verify(root, directory):
     return data
 
 if __name__=='__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--github-only',action='store_true')
+    parser.add_argument('--expected-tag')
+    options = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
         results = []
-        for root in ROOTS:
+        for root in (ROOTS[:1] if options.github_only else ROOTS):
             print(root,flush=True)
             results.append(verify(root,Path(work)))
+        if options.expected_tag:
+            require('osm-'+json.loads(results[0])['date']==options.expected_tag, 'Unexpected snapshot date')
+        if options.github_only:
+            print('Signed GitHub release validated')
+            raise SystemExit(0)
         require(results[0]==results[1],'The mirrors are serving different snapshots')
         print('Matching signed releases on GitHub and GitVerse')

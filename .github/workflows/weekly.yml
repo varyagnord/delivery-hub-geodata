@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: '17 3 * * 1'
   workflow_dispatch:
+    inputs:
+      rebuild:
+        type: boolean
+        description: Rebuild even if the weekly release is current
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -12,14 +17,30 @@ jobs:
   publish:
     if: github.event.repository.private == false && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 98
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Check whether this week already has a signed catalogue
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REBUILD: ${{ inputs.rebuild }}
+        run: |
+          set -euo pipefail
+          if [[ "$REBUILD" == true ]]; then exit 0; fi
+          latest=$(gh release list --limit 1 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName // ""')
+          target="osm-$(date -u -d "$(date -u +%u) days ago" +%F)"
+          if [[ "$latest" =~ ^osm-[0-9]{4}-[0-9]{2}-[0-9]{2}$ && ! "$latest" < "$target" ]]; then
+            unset GH_TOKEN
+            python3 tools/houses/check_public.py --github-only --expected-tag "$latest"
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          fi
       - name: Install build dependencies
+        if: steps.current.outputs.ready != 'true'
         run: |
           set -euo pipefail
           sudo apt-get update -qq
@@ -27,6 +48,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --only-binary=:all: shapely==2.1.2 numpy==2.2.6
       - name: Build and verify a Geofabrik snapshot
+        if: steps.current.outputs.ready != 'true'
         id: build
         run: |
           set -euo pipefail
@@ -35,6 +57,7 @@ jobs:
           /usr/bin/time -v bash tools/houses/weekly.sh "$RUNNER_TEMP/geo"
           echo "date=$(cat "$RUNNER_TEMP/geo/snapshot")" >> "$GITHUB_OUTPUT"
       - name: Sign validated catalogue
+        if: steps.current.outputs.ready != 'true'
         env:
           KEY: ${{ secrets.ATLAS_SIGNING_KEY }}
         run: |
@@ -47,6 +70,7 @@ jobs:
           unset KEY
           python3 tools/houses/feed.py "$RUNNER_TEMP/geo" "$RUNNER_TEMP/feed" "$keyfile" --archive
       - name: Publish only after all assets are uploaded
+        if: steps.current.outputs.ready != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           SNAPSHOT: ${{ steps.build.outputs.date }}

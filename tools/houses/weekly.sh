@@ -12,9 +12,13 @@ if [[ -n "${SOURCE_PBF:-}" ]]; then
 else
     url=https://download.geofabrik.de/russia-latest.osm.pbf
     pbf=$work/russia.osm.pbf
-    fetch=(curl --proto '=https' --proto-redir '=https' --fail --location --retry 3 --connect-timeout 20 --silent --show-error)
-    checksum=$("${fetch[@]}" "$url.md5" | awk 'NR==1 {print $1}')
-    "${fetch[@]}" --max-time 1800 --remote-time -o "$pbf" "$url"
+    fetch=(curl -q --proto '=https' --proto-redir '=https' --fail --location --retry 2 --retry-connrefused --connect-timeout 20 --silent --show-error)
+    checksum=$("${fetch[@]}" --max-time 45 --retry-max-time 150 "$url.md5" | awk 'NR==1 {print $1}')
+    # On a slow hosted runner, release the job early for the scheduled local fallback.
+    speed=32768
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then speed=1050000; fi
+    "${fetch[@]}" --max-time 3600 --retry-max-time 100 --speed-time 120 --speed-limit "$speed" \
+        --remote-time -o "$pbf" --write-out 'PBF received %{size_download} bytes in %{time_total} s\n' "$url"
     snapshot=$(date -u -r "$pbf" +%F)
 fi
 [[ "$checksum" =~ ^[0-9a-f]{32}$ && "$snapshot" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]
