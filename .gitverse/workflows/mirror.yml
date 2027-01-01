@@ -27,3 +27,10 @@ jobs:
           else
             python3 tools/houses/gitverse_sync.py --rotate
           fi
+      - name: Verify and mirror the independent signed GAR branch
+        env:
+          DH_MIRROR_TOKEN: ${{ secrets.DH_MIRROR_TOKEN }}
+        run: |
+          set -eu
+          cd source
+          python3 tools/houses/gar_mirror.py
