@@ -57,6 +57,7 @@ if __name__=='__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--github-only',action='store_true')
     parser.add_argument('--expected-tag')
+    parser.add_argument('--summary',type=Path)
     options = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
         results = []
@@ -66,6 +67,12 @@ if __name__=='__main__':
         if options.expected_tag:
             require('osm-'+json.loads(results[0])['date']==options.expected_tag, 'Unexpected snapshot date')
         if options.github_only:
+            if options.summary:
+                meta = json.loads(results[0])
+                summary = {'snapshot':meta['date'],'records':meta['count'],'files':{
+                    name:{k:entry[k] for k in ('size','sha256')}
+                    for name,entry in zip(('ru.dha','ru.dhs'),meta['files'])}}
+                options.summary.write_text(json.dumps(summary,indent=2,sort_keys=True)+'\n')
             print('Signed GitHub release validated')
             raise SystemExit(0)
         require(results[0]==results[1],'The mirrors are serving different snapshots')
