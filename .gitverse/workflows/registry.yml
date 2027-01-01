@@ -5,13 +5,21 @@ jobs:
   registry:
     runs-on: ubuntu-latest
     if: ${{ gitverse.ref_name == 'main' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [2]
     steps:
-      - name: Check official source and build resources
+      - name: Download GAR, verify CRCs and join a region group
         run: |
           set -eu
-          df -h .
-          nproc
-          cat /sys/fs/cgroup/memory.max || true
-          which g++ php python3 || true
-          python3 -c 'import requests; r=requests.get("https://fias.nalog.ru/WebServices/Public/GetLastDownloadFileInfo",timeout=30);r.raise_for_status();print(r.json()["VersionId"])'
-          curl -q --proto '=https' --fail --silent --show-error --connect-timeout 15 --max-time 60 --range 0-8388607 --max-filesize 8388608 -o /dev/null -w 'GAR HTTP %{response_code}, %{speed_download} bytes/s\n' https://fias-file.nalog.ru/downloads/2026.12.25/gar_xml.zip
+          git clone -q --depth 1 --branch main --single-branch https://gitverse.ru/varyagnord/delivery-hub-geodata.git source
+          cd source
+          python3 tools/houses/gar_stage.py ${{ matrix.part }} ../stage build
+      - name: Publish completed group
+        env:
+          DH_MIRROR_TOKEN: ${{ secrets.DH_MIRROR_TOKEN }}
+        run: |
+          set -eu
+          cd source
+          python3 tools/houses/gar_stage.py ${{ matrix.part }} ../stage publish
