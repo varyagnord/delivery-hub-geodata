@@ -17,4 +17,9 @@ with tempfile.TemporaryDirectory() as tmp:
         git('fetch','-q','--no-tags',url,'refs/heads/gar',cwd=root)
         git('checkout','-q','-B','gar','FETCH_HEAD',cwd=root)
         verify(root)
+        # Populate the local object graph with the advertised GitVerse heads.
+        # The server already has 89 identical blobs from its staging jobs. This
+        # keeps send-pack below the HTTP request limit without partial releases.
+        git('fetch','-q','--no-tags','--depth=1',repo,
+            '+refs/heads/gar-part-*:refs/remotes/stage/gar-part-*',cwd=root)
         push(root,'gar')
